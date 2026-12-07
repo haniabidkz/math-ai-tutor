@@ -541,6 +541,12 @@ export function AiDraftReview({ draftId, autoRun = false, onClose, onPublished }
                     {draft.level !== "micro" ? (
                         <p className="mt-1 text-xs text-muted-foreground">Questions are filed under: {draft.target.microTopics.map((topic) => topic.title).join(", ")}</p>
                     ) : null}
+                    {draft.target.diagnostic ? (
+                        <p className="mt-1 text-xs text-amber-800">
+                            Weak-topic practice for Class {draft.target.diagnostic.forClass} students: entry-test topic &ldquo;{draft.target.diagnostic.title}&rdquo;.
+                            It covers only what the test&apos;s own questions check, and stays apart from the Class {draft.target.diagnostic.forClass} chapters.
+                        </p>
+                    ) : null}
                 </div>
                 {error ? <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
                 {notice ? <Alert className="border-emerald-300 bg-emerald-50"><AlertDescription>{notice}</AlertDescription></Alert> : null}

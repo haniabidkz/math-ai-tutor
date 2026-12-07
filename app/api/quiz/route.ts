@@ -25,6 +25,7 @@ import { getOptionAnalysis, MISCONCEPTIONS } from "@/lib/mistake-analysis";
 import { authErrorResponse, requireUser } from "@/lib/server-auth";
 import { cleanMathText } from "@/lib/text-clean";
 import type { LocalizedOption } from "@/types/curriculum";
+import { isBasicsPractice } from "@/lib/diagnostic-practice";
 import type { Locale, QuestionBankItem, StudentClassLevel } from "@/types/curriculum";
 
 function parseClass(value: unknown): StudentClassLevel | null {
@@ -115,7 +116,9 @@ export async function POST(request: NextRequest) {
         if (kind === "mastery") {
             const concept = await getPublishedConcept(microTag);
             if (!concept) return NextResponse.json({ success: false, error: "Concept not found" }, { status: 404 });
-            if (!isLearningConceptForClass(concept, classLevel)) {
+            // A topic of the student's own entry test may be practised too: it is optional revision,
+            // outside the class's chapters, so nothing locks it and it locks nothing.
+            if (!isLearningConceptForClass(concept, classLevel) && !isBasicsPractice(concept, classLevel)) {
                 return NextResponse.json({ success: false, error: `This concept is not available for Class ${classLevel}` }, { status: 400 });
             }
             topicTitle = concept.title.english;

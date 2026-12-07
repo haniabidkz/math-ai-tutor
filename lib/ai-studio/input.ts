@@ -17,6 +17,8 @@ export const createDraftSchema = z.object({
     microTags: z.array(z.string().max(120)).max(40).optional(),
     /** Rewrite only an existing micro-topic's lesson: explanation, worked example and visual, no questions. */
     lessonOnly: z.boolean().optional(),
+    /** A topic of this class's entry test, for a weak-topic revision pool. */
+    diagnosticTag: z.string().trim().min(1).max(120).optional(),
 });
 
 export const draftQuestionEditSchema = z.object({

@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
+import type { BasicsPracticeItem } from "@/lib/diagnostic-practice";
 import { auth } from "@/lib/firebase";
 import type { LocalizedText } from "@/types/curriculum";
 import type { StudentHomework } from "@/types/homework";
@@ -54,6 +55,8 @@ interface DashboardData {
     learningStatus: { key: string; label: LocalizedText; openMisconceptions: number };
     diagnostic: { topicResults: DiagnosticTopicSummary[]; overallBand: string | null; overallCorrect: number | null; overallTotal: number | null } | null;
     homework: StudentHomework[];
+    /** Entry-test topics with a wrong answer; optional practice outside the class's chapters. */
+    basicsPractice?: BasicsPracticeItem[];
     nextLesson: { microTag: string; title: LocalizedText; topicTitle: LocalizedText; percentage: number; reason: string } | null;
     activeTopics: ActiveTopic[];
     metrics: { mastered: number; inProgress: number; available: number; total: number };
@@ -204,6 +207,53 @@ export default function StudentDashboard() {
                     </CardContent>
                 </Card>
             </div>
+
+            {data.basicsPractice?.some((topic) => topic.ready) ? (
+                <Card className="border-l-4 border-l-amber-500">
+                    <CardHeader className="pb-3">
+                        <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
+                            <span>Strengthen your basics</span>
+                            <Badge variant="secondary">
+                                {data.basicsPractice.filter((topic) => topic.mastered).length} of {data.basicsPractice.length} done
+                            </Badge>
+                        </CardTitle>
+                        <p className="text-xs text-muted-foreground">
+                            Your entry test showed that these Class {data.profile.classLevel - 1} topics need a little practice. This is optional: your Class {data.profile.classLevel} lessons stay open.
+                        </p>
+                    </CardHeader>
+                    <CardContent>
+                        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                            {data.basicsPractice.map((topic) => (
+                                <div key={topic.microTag} className="flex flex-col justify-between gap-3 rounded-lg border p-3">
+                                    <div>
+                                        <p className="text-sm font-semibold">{topic.title.english}</p>
+                                        <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                                            Entry test: {topic.correct} / {topic.total}
+                                            <span className={`rounded px-2 py-0.5 text-[10px] font-bold uppercase ${BAND_STYLES[topic.band] ?? ""}`}>{topic.band.replace("-", " ")}</span>
+                                        </p>
+                                    </div>
+                                    {topic.mastered ? (
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="flex items-center gap-1 text-sm font-semibold text-emerald-700"><CheckCircle2 className="h-4 w-4" />Done · {topic.percentage}%</span>
+                                            <Button size="sm" variant="ghost" asChild>
+                                                <Link href={`/learn?microTag=${topic.microTag}&class=${data.profile.classLevel}`}>Practise again</Link>
+                                            </Button>
+                                        </div>
+                                    ) : topic.ready ? (
+                                        <Button size="sm" asChild>
+                                            <Link href={`/learn?microTag=${topic.microTag}&class=${data.profile.classLevel}`}>
+                                                {topic.percentage > 0 ? "Try again" : "Practise"}<ChevronRight className="ml-1 h-4 w-4" />
+                                            </Link>
+                                        </Button>
+                                    ) : (
+                                        <p className="flex items-center gap-1 text-xs text-muted-foreground"><Clock className="h-3.5 w-3.5" />Practice is being prepared</p>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    </CardContent>
+                </Card>
+            ) : null}
 
             <Card>
                 <CardHeader className="pb-3">

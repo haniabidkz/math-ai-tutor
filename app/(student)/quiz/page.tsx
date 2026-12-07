@@ -18,6 +18,7 @@ import { NoCopy } from "@/components/student/no-copy";
 import { ComboChip, DifficultyLadder, OptionTile, QuestionPath, QuizStats, ScoreChip, type PathResult } from "@/components/student/quiz-hud";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { diagnosticPracticeTags } from "@/lib/diagnostic-practice";
 import { useAidLanguage } from "@/lib/aid-language";
 import { MISTAKE_TYPE_LABELS } from "@/lib/mistake-analysis";
 import { auth } from "@/lib/firebase";
@@ -524,7 +525,9 @@ function QuizContent() {
 
     if (result && quiz) {
         const right = quiz.score;
-        const unlocked = result.mastered && nextLesson && nextLesson.microTag !== quiz.microTag ? nextLesson : null;
+        // Entry-test revision is optional practice outside the chapters: passing it unlocks nothing.
+        const basics = (quiz.classLevel === 6 || quiz.classLevel === 7 || quiz.classLevel === 8) && diagnosticPracticeTags(quiz.classLevel).includes(quiz.microTag);
+        const unlocked = !basics && result.mastered && nextLesson && nextLesson.microTag !== quiz.microTag ? nextLesson : null;
         return (
             <main className="flex min-h-screen items-center justify-center bg-[#F4F6FB] p-4 font-body text-slate-900">
                 <div className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-slate-200 bg-white p-6 text-center md:p-8">

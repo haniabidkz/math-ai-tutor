@@ -9,6 +9,8 @@ import { planSteps, quotaFor, quotaTotal } from "@/lib/ai-studio/quotas";
 import { allConcepts, draftsCollection, studioErrorResponse, StudioError } from "@/lib/ai-studio/store";
 import { buildTarget, targetKey } from "@/lib/ai-studio/target";
 import { CURRICULUM_NAME, type GenerationDraft } from "@/lib/ai-studio/types";
+import { loadDiagnosticQuestion } from "@/lib/assessment-content";
+import { getDiagnosticBlueprint } from "@/lib/diagnostic-blueprint";
 import { requireSuperAdmin } from "@/lib/server-auth";
 import type { AssessmentConfig } from "@/types/curriculum";
 
@@ -71,7 +73,10 @@ export async function POST(request: NextRequest) {
             allConcepts(),
             adminDb.collection("assessmentConfigs").doc("default").get(),
         ]);
-        const built = buildTarget(input, concepts);
+        // An entry-test topic is fenced in by the test's own questions, as the admin last saved them.
+        const testTopic = input.diagnosticTag ? getDiagnosticBlueprint(input.classLevel).find((topic) => topic.microTag === input.diagnosticTag) : undefined;
+        const testQuestions = testTopic ? (await Promise.all(testTopic.questionIds.map((id) => loadDiagnosticQuestion(id)))).map((question) => question.question.english) : [];
+        const built = buildTarget(input, concepts, testQuestions);
         if ("error" in built) throw new StudioError(400, built.error);
 
         // A lesson-only draft rewrites an existing micro-topic's lesson and writes no questions.

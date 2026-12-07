@@ -1,6 +1,7 @@
 import { NEW_MICRO_TAG, type DraftTarget, type GenerationLevel } from "@/lib/ai-studio/types";
 import { findSimilarChapter, normalizeTitle, topicsForClass } from "@/lib/concept-autofill";
 import { compareLessons } from "@/lib/curriculum-order";
+import { getDiagnosticBlueprint } from "@/lib/diagnostic-blueprint";
 import type { MicroConcept, StudentClassLevel } from "@/types/curriculum";
 
 export interface TargetInput {
@@ -13,6 +14,8 @@ export interface TargetInput {
     microTopic?: { microTag: string | null; title: string } | null;
     /** Sub-topic level: the micro-topics this checkpoint covers. */
     microTags?: string[];
+    /** A topic of this class's entry test: a revision pool for students who were weak in it. */
+    diagnosticTag?: string;
 }
 
 const same = (left: string, right: string) => left.trim().toLowerCase() === right.trim().toLowerCase();
@@ -44,10 +47,38 @@ export function chapterConcepts(concepts: MicroConcept[], classLevel: number, to
 }
 
 /**
+ * An entry-test topic: a previous-class foundation, kept apart from the class's chapters, so
+ * its pool never changes the order of the lessons. The server passes the test's own questions,
+ * which fix how much of the topic the pool covers.
+ */
+function buildDiagnosticTarget(input: TargetInput, concepts: MicroConcept[], questions: string[]): { target: DraftTarget } | { error: string } {
+    if (input.level !== "micro") return { error: "An entry-test topic is written as a micro-topic." };
+    const blueprint = getDiagnosticBlueprint(input.classLevel);
+    const topic = blueprint.find((item) => item.microTag === input.diagnosticTag);
+    const usable = (tag: string) => concepts.find((item) => item.microTag === tag && item.foundationOnly === true && item.status !== "archived");
+    const concept = topic ? usable(topic.microTag) : undefined;
+    if (!topic || !concept) return { error: `That is not a topic of the Class ${input.classLevel} entry test.` };
+    return {
+        target: {
+            classLevel: concept.classLevel,
+            chapter: { topicId: concept.topicId, title: concept.topicTitle.english },
+            subTopic: null,
+            microTopic: { microTag: concept.microTag, title: concept.title.english },
+            // No summary: the stored text describes the whole topic, and this pool is narrower.
+            microTopics: [{ microTag: concept.microTag, title: concept.title.english }],
+            // The test's other topics are not listed as out of scope: a fractions question still
+            // needs whole-number work, and the written boundary already keeps the pool narrow.
+            diagnostic: { forClass: input.classLevel, title: topic.title.english, questions },
+        },
+    };
+}
+
+/**
  * Checks the Studio form against the curriculum and fixes what the questions may be filed
  * under. Sub-topic and main-topic pools only use micro-topics that already exist.
  */
-export function buildTarget(input: TargetInput, concepts: MicroConcept[]): { target: DraftTarget } | { error: string } {
+export function buildTarget(input: TargetInput, concepts: MicroConcept[], diagnosticQuestions: string[] = []): { target: DraftTarget } | { error: string } {
+    if (input.diagnosticTag) return buildDiagnosticTarget(input, concepts, diagnosticQuestions);
     const classConcepts = concepts.filter((concept) => concept.classLevel === input.classLevel && isTaught(concept));
     const chapterTitle = input.chapter.title.trim();
     let topicId = input.chapter.topicId;

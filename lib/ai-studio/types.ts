@@ -1,4 +1,4 @@
-import type { Difficulty, LessonVisual, LocalizedOption, LocalizedText, MisconceptionTag, StudentClassLevel, WorkedExample } from "@/types/curriculum";
+import type { Difficulty, LessonVisual, LocalizedOption, LocalizedText, MisconceptionTag, StudentClassLevel, SupportedClassLevel, WorkedExample } from "@/types/curriculum";
 
 /** Micro-topic (30), sub-topic checkpoint (45) or main-topic mastery pool (60). */
 export type GenerationLevel = "micro" | "sub" | "main";
@@ -89,7 +89,8 @@ export interface DraftConcept {
 }
 
 export interface DraftTarget {
-    classLevel: StudentClassLevel;
+    /** The class whose level the content is written at; 5 for the Class 6 entry-test topics. */
+    classLevel: SupportedClassLevel;
     /** Main topic. A null topicId means a new chapter, allowed for micro-topics only. */
     chapter: { topicId: string | null; title: string };
     subTopic: string | null;
@@ -99,6 +100,11 @@ export interface DraftTarget {
     microTopics: Array<{ microTag: string; title: string; summary?: string }>;
     /** Other micro-topics of the chapter, which are out of scope for this pool. */
     outside?: Array<{ title: string; summary?: string }>;
+    /**
+     * Set for an entry-test (diagnostic) topic: the pool is revision practice for students of
+     * `forClass` who were weak in it, and covers only what the test's own questions check.
+     */
+    diagnostic?: { forClass: StudentClassLevel; title: string; questions: string[] };
 }
 
 export type StepStatus = "pending" | "running" | "done" | "failed";

@@ -13,10 +13,13 @@ import { topicsForClass } from "@/lib/concept-autofill";
 import type { AiStatus } from "@/lib/ai-studio/ai";
 import { LEVEL_LABELS, quotaFor, quotaTotal } from "@/lib/ai-studio/quotas";
 import { buildTarget, chapterConcepts, targetKey, type TargetInput } from "@/lib/ai-studio/target";
+import { getDiagnosticBlueprint } from "@/lib/diagnostic-blueprint";
 import { CURRICULUM_NAME, type DraftStatus, type GenerationLevel } from "@/lib/ai-studio/types";
 import type { AssessmentConfig, MicroConcept, StudentClassLevel } from "@/types/curriculum";
 
 const NEW = "__new__";
+/** Chosen as the "main topic" to write a revision pool for a topic of the class's entry test. */
+const ENTRY_TEST = "__entry_test__";
 
 interface DraftSummary {
     id: string;
@@ -75,6 +78,8 @@ export function AiStudio({ concepts, config, onPublished }: {
     const [newMicro, setNewMicro] = useState("");
     /** For an existing micro-topic: write a new lesson (explanation, worked example, visual) and no questions. */
     const [lessonOnly, setLessonOnly] = useState(false);
+    /** The entry-test topic chosen, when the "main topic" is the class's entry test. */
+    const [diagnosticTag, setDiagnosticTag] = useState("");
     const [microTags, setMicroTags] = useState<string[]>([]);
     const subTopicListId = useId();
 
@@ -115,24 +120,38 @@ export function AiStudio({ concepts, config, onPublished }: {
     const knownSubTopics = [...new Set(inChapter.map((concept) => concept.subTopic?.english).filter((value): value is string => Boolean(value)))];
     const quota = quotaFor(level, config);
 
-    const input: TargetInput = {
-        level,
-        classLevel,
-        chapter: { topicId: chapterId && chapterId !== NEW ? chapterId : null, title: chapterId === NEW ? newChapter : "" },
-        subTopic: level === "main" ? null : subTopic,
-        microTopic: level === "micro" ? { microTag: microTag && microTag !== NEW ? microTag : null, title: microTag === NEW ? newMicro : "" } : null,
-        microTags: level === "sub" ? microTags : undefined,
-    };
-    const built = chapterId ? buildTarget(input, liveConcepts) : { error: "Choose the main topic." };
-    const formError = level === "micro" && !microTag && chapterId ? "Choose a micro-topic or add a new one." : "error" in built ? built.error : "";
-    const lessonOnlyOn = lessonOnly && level === "micro" && Boolean(microTag) && microTag !== NEW;
+    // The entry test of a class checks five topics of the class before it. Each can get a small
+    // revision pool, kept apart from the class's chapters, for students who were weak in it.
+    const forTest = level === "micro" && chapterId === ENTRY_TEST;
+    const testTopics = useMemo(() => getDiagnosticBlueprint(classLevel).map((topic) => ({
+        ...topic,
+        concept: concepts.find((concept) => concept.microTag === topic.microTag && concept.foundationOnly && concept.status !== "archived"),
+    })), [concepts, classLevel]);
+    const input: TargetInput = forTest
+        ? { level, classLevel, chapter: { topicId: null, title: "" }, diagnosticTag }
+        : {
+            level,
+            classLevel,
+            chapter: { topicId: chapterId && chapterId !== NEW ? chapterId : null, title: chapterId === NEW ? newChapter : "" },
+            subTopic: level === "main" ? null : subTopic,
+            microTopic: level === "micro" ? { microTag: microTag && microTag !== NEW ? microTag : null, title: microTag === NEW ? newMicro : "" } : null,
+            microTags: level === "sub" ? microTags : undefined,
+        };
+    const built = forTest
+        ? (diagnosticTag ? buildTarget(input, concepts) : { error: "Choose the entry-test topic." })
+        : chapterId ? buildTarget(input, liveConcepts) : { error: "Choose the main topic." };
+    const formError = forTest
+        ? ("error" in built ? built.error : "")
+        : level === "micro" && !microTag && chapterId ? "Choose a micro-topic or add a new one." : "error" in built ? built.error : "";
+    const lessonOnlyOn = lessonOnly && level === "micro" && (forTest ? Boolean(diagnosticTag) : Boolean(microTag) && microTag !== NEW);
 
     function chooseLevel(value: GenerationLevel) {
         setLevel(value);
         setMicroTag("");
         setNewMicro("");
         setMicroTags([]);
-        if (value !== "micro" && chapterId === NEW) setChapterId("");
+        setDiagnosticTag("");
+        if (value !== "micro" && (chapterId === NEW || chapterId === ENTRY_TEST)) setChapterId("");
     }
 
     function chooseClass(value: StudentClassLevel) {
@@ -140,6 +159,7 @@ export function AiStudio({ concepts, config, onPublished }: {
         setChapterId("");
         setMicroTag("");
         setMicroTags([]);
+        setDiagnosticTag("");
     }
 
     function chooseChapter(value: string) {
@@ -147,6 +167,7 @@ export function AiStudio({ concepts, config, onPublished }: {
         setMicroTag(value === NEW ? NEW : "");
         setMicroTags([]);
         setSubTopic("");
+        setDiagnosticTag("");
     }
 
     async function create() {
@@ -261,20 +282,38 @@ export function AiStudio({ concepts, config, onPublished }: {
                         options={[["6", "Class 6"], ["7", "Class 7"], ["8", "Class 8"]]}
                         onChange={(value) => chooseClass(Number(value) as StudentClassLevel)} />
                     <NativeSelect label="Main topic (chapter)" value={chapterId}
-                        options={[["", "Choose a main topic"], ...topics.map((topic) => [topic.topicId, topic.title.english]), ...(level === "micro" ? [[NEW, "+ New main topic"]] : [])]}
+                        options={[["", "Choose a main topic"], ...topics.map((topic) => [topic.topicId, topic.title.english]), ...(level === "micro" ? [[NEW, "+ New main topic"], [ENTRY_TEST, `Entry test topics (weak-topic practice for Class ${classLevel})`]] : [])]}
                         onChange={chooseChapter} />
                 </div>
 
                 {chapterId === NEW ? <TextInput label="New main topic name" value={newChapter} placeholder="e.g. Fractions" onChange={setNewChapter} /> : null}
 
-                {chapterId && level !== "main" ? (
+                {forTest ? (
+                    <div className="space-y-2">
+                        <NativeSelect label={`Entry-test topic (Class ${classLevel - 1} basics)`} value={diagnosticTag}
+                            options={[["", "Choose a topic of the entry test"], ...testTopics.filter((topic) => topic.concept).map((topic) => [topic.microTag, topic.title.english])]}
+                            onChange={setDiagnosticTag} />
+                        <p className="text-xs text-muted-foreground">
+                            A small revision pool for students who were weak in this topic in the entry test. It covers only what the test&apos;s own three questions check, not the whole topic.
+                            It stays apart from the Class {classLevel} chapters, so the order of your lessons does not change; students find it on their dashboard under &ldquo;Strengthen your basics&rdquo;.
+                        </p>
+                        {diagnosticTag ? (
+                            <label className="flex items-center gap-2 text-sm">
+                                <input type="checkbox" checked={lessonOnly} onChange={(event) => setLessonOnly(event.target.checked)} />
+                                Only rewrite the lesson (explanation, worked example and a visual if it helps); keep the current questions
+                            </label>
+                        ) : null}
+                    </div>
+                ) : null}
+
+                {chapterId && !forTest && level !== "main" ? (
                     <div className="space-y-1">
                         <TextInput label={level === "sub" ? "Sub-topic" : "Sub-topic (optional)"} value={subTopic} placeholder="e.g. Addition of Unlike Fractions" onChange={setSubTopic} list={subTopicListId} />
                         <datalist id={subTopicListId}>{knownSubTopics.map((value) => <option key={value} value={value} />)}</datalist>
                     </div>
                 ) : null}
 
-                {chapterId && level === "micro" ? (
+                {chapterId && !forTest && level === "micro" ? (
                     <div className="grid gap-3 md:grid-cols-2">
                         <NativeSelect label="Micro-topic" value={microTag}
                             options={[["", "Choose a micro-topic"], ...inChapter.map((concept) => [concept.microTag, concept.title.english]), [NEW, "+ New micro-topic"]]}
@@ -318,7 +357,7 @@ export function AiStudio({ concepts, config, onPublished }: {
                         {creating ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}Generate with AI
                     </Button>
                 </div>
-                {formError && chapterId ? <p className="text-sm text-amber-700">{formError}</p> : null}
+                {formError && chapterId && !(forTest && !diagnosticTag) ? <p className="text-sm text-amber-700">{formError}</p> : null}
                 {!ready && status ? <p className="text-sm text-amber-700">Generation is off until the AI connection works.</p> : null}
             </section>
 

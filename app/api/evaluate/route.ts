@@ -288,10 +288,12 @@ export async function POST(request: NextRequest) {
         const weekKey = leaderboardWeekKey(now);
         const boardEntryRef = isLeaderboardClass(initial.classLevel) ? entryRef(weekKey, initial.classLevel, user.uid, user.schoolId) : null;
         const lessonConcept = initial.kind === "weekly" ? undefined : await getPublishedConcept(initial.microTag);
-        const topicAwardRef = lessonConcept ? studentRef.collection("pointEvents").doc(pointEventId("topic", lessonConcept.topicId)) : null;
+        // Entry-test revision topics are not a chapter, so they never earn the chapter bonus.
+        const chapterConcept = lessonConcept && !lessonConcept.foundationOnly ? lessonConcept : undefined;
+        const topicAwardRef = chapterConcept ? studentRef.collection("pointEvents").doc(pointEventId("topic", chapterConcept.topicId)) : null;
         const homeworkAwardRef = initial.homeworkId ? studentRef.collection("pointEvents").doc(pointEventId("homework", initial.homeworkId)) : null;
         const mayComplete = initial.status !== "active" || initial.currentQuestionIndex + 1 >= quizTotal(initial);
-        const chapterLessons = mayComplete && lessonConcept ? await chapterMastery(studentRef, lessonConcept, initial.microTag) : [];
+        const chapterLessons = mayComplete && chapterConcept ? await chapterMastery(studentRef, chapterConcept, initial.microTag) : [];
         const todayKey = activityDateKey(now);
         const otherDayRefs = weekDateKeys(weekKey).filter((key) => key !== todayKey).map((key) => studentRef.collection("xpAwards").doc(xpAwardId(initial.microTag, key)));
         const scoringDays = mayComplete ? (await adminDb.getAll(...otherDayRefs)).filter((doc) => doc.exists).length : 0;
@@ -315,7 +317,7 @@ export async function POST(request: NextRequest) {
                 participationAwardedToday,
                 scoringDays,
                 board: boardEntryRef ? { weekKey, now, entry: boardEntry, name: String(student.name ?? "Student"), schoolId: user.schoolId } : null,
-                topic: lessonConcept ? { topicId: lessonConcept.topicId, title: lessonConcept.topicTitle.english, awarded: topicAwarded, lessons: chapterLessons } : null,
+                topic: chapterConcept ? { topicId: chapterConcept.topicId, title: chapterConcept.topicTitle.english, awarded: topicAwarded, lessons: chapterLessons } : null,
                 homework: homeworkAwardRef ? { awarded: homeworkAwarded } : null,
             };
             let session = snapshot.data() as StoredQuizSession | undefined;

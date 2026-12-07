@@ -61,6 +61,20 @@ function scope(draft: Pick<GenerationDraft, "level" | "target">): string {
     ].filter(Boolean).join("\n");
 }
 
+/**
+ * An entry-test topic is a whole previous-class topic by name, but its pool is only revision
+ * of what the test itself checks: the test's own questions fix how much of the topic is covered.
+ */
+export function diagnosticNote(target: GenerationDraft["target"]): string {
+    const test = target.diagnostic;
+    if (!test) return "";
+    const questions = test.questions.length
+        ? `\nThe entry test checks this topic with exactly these questions:\n${test.questions.map((question) => `- ${question}`).join("\n")}`
+        : "";
+    return `\n\nPurpose: short revision practice for Class ${test.forClass} students whose entry test showed a weakness in "${test.title}", a Class ${target.classLevel} topic.${questions}
+Cover only the skills these test questions need, at the same level, and nothing wider from the topic. Never copy or lightly reword the test questions themselves.`;
+}
+
 type TopicInfo = GenerationDraft["target"]["microTopics"][number];
 
 /** What a micro-topic covers; a new micro-topic is described by its freshly written explanation. */
@@ -166,7 +180,10 @@ export function conceptPrompt(draft: Pick<GenerationDraft, "level" | "target">, 
         : "";
     // A micro-topic is fenced off from its neighbours; a sub-topic or chapter must keep every one
     // of its own micro-topics inside the boundary.
-    const boundaryAsk = draft.level === "micro"
+    const boundaryAsk = draft.level === "micro" && target.diagnostic
+        ? `- covers: 3 to 6 specific skills that the entry-test questions above need, each a short phrase a teacher could test.
+- excludes: 3 to 6 other parts of "${target.diagnostic.title}" that those test questions do not need, which questions must not test.`
+        : draft.level === "micro"
         ? `- covers: 3 to 6 specific skills this micro-topic includes, each a short phrase a teacher could test (for example "decide whether a collection is well-defined").
 - excludes: 3 to 6 neighbouring ideas that a Class ${target.classLevel} textbook teaches in OTHER lessons of this chapter, which questions must not test (for example, for "Adding like fractions": unlike fractions, mixed numbers, subtracting fractions).`
         : `- covers: one specific skill for each of these micro-topics, in this order, each a short phrase a teacher could test (at most 10):
@@ -174,7 +191,7 @@ ${target.microTopics.map((topic) => topicLine(topic)).join("\n")}
 - excludes: 3 to 6 ideas from OUTSIDE ${draft.level === "sub" ? "this sub-topic" : "this chapter"} that questions must not test. Never exclude anything that one of the micro-topics above teaches.`;
     return {
         system: `You write math lessons for Pakistani middle-school students.\n\n${STYLE_RULES}`,
-        user: `${scope(draft)}
+        user: `${scope(draft)}${diagnosticNote(target)}
 
 ${focus}${siblings}
 
@@ -227,7 +244,7 @@ ${request.avoid.slice(-AVOID_LIMIT).map((item) => `- ${item.slice(0, 160)}`).joi
 
     return {
         system: `You write multiple-choice math questions for Pakistani middle-school students.\n\n${STYLE_RULES}`,
-        user: `${scope(draft)}
+        user: `${scope(draft)}${diagnosticNote(draft.target)}
 
 ${scopeRules(draft, draft.concept)}
 
