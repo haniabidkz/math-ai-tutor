@@ -63,13 +63,37 @@ export function findSpelledNumbers(text: string): string[] {
     return [...new Set((text.match(SPELLED_NUMBERS) ?? []).map((word) => word.toLowerCase()))];
 }
 
-/** Numbers in a text, ignoring step markers such as "1." or "Step 2:" at the start of a line. */
+/**
+ * A step marker such as "1." or "Step 2:" at the start of a line. A decimal or a time that
+ * opens the line ("3.6 ko 3.60 likho", "3:30 baje") is a number of the sentence, not a marker:
+ * Roman Urdu often puts the number first, and dropping its "3." hid the 3.6 that was there.
+ */
+const STEP_MARKER = /(^|\n)\s*(?:step\s*|qadam\s*)?\d+\s*[.):](?!\d)/gi;
+/** "Step 2:" in the middle of a line, where the Roman Urdu says "Doosra qadam:". */
+const INLINE_STEP = /\b(?:step|qadam)\s*\d+\s*[:.)](?!\d)/gi;
+
+/** "1,250" and "1250" are the same number. */
+const plainNumber = (value: string) => (/^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(value) ? value.replace(/,/g, "") : value);
+
+/** Numbers in a text, ignoring step markers. */
 const numbersIn = (text: string) =>
-    new Set(text.replace(/(^|\n)\s*(?:step\s*|qadam\s*)?\d+\s*[.):]/gi, "$1").match(/\d+(?:[.,:/]\d+)*/g) ?? []);
+    new Set((text.replace(STEP_MARKER, "$1").replace(INLINE_STEP, " ").match(/\d+(?:[.,:/]\d+)*/g) ?? []).map(plainNumber));
+
+/**
+ * "ek" and "do" are everyday words the rule allows. "Dono", "teeno" and "chaaron" are how Urdu
+ * says "the 2", "all 3" and "all 4": the number is there, in the only natural way to say it.
+ */
+const EVERYDAY_NUMBERS: Array<[RegExp, string]> = [
+    [/\b(?:ek|aik)\b/i, "1"],
+    [/\b(?:do|dono|donon)\b/i, "2"],
+    [/\bteeno+n?\b/i, "3"],
+    [/\bcha+ro+n?\b/i, "4"],
+];
 
 /** Numbers the English has that the Roman Urdu dropped, usually because it spelled them out. */
 export function missingNumbers(english: string, romanUrdu: string): string[] {
     const have = numbersIn(romanUrdu);
+    for (const [word, value] of EVERYDAY_NUMBERS) if (word.test(romanUrdu)) have.add(value);
     return [...numbersIn(english)].filter((value) => !have.has(value));
 }
 
