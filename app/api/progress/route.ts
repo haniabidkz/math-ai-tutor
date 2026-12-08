@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getPublishedQuestions, getRuntimeConcepts } from "@/lib/assessment-content";
+import { getRuntimeConcepts, hasPracticeQuestions } from "@/lib/assessment-content";
 import { basicsPracticeList } from "@/lib/diagnostic-practice";
 import { adminDb } from "@/lib/firebase-admin";
 import { BADGES } from "@/lib/gamification";
@@ -91,7 +91,7 @@ export async function GET(request: NextRequest) {
 
         // Entry-test topics with a wrong answer: optional practice, shown once its questions are live.
         const basicsTopics = basicsPracticeList({ classLevel, topicResults: profile.diagnosticProfile?.topicResults, progress, ready: new Set() });
-        const basicsReady = new Set((await Promise.all(basicsTopics.map(async (topic) => ((await getPublishedQuestions(topic.microTag)).length ? topic.microTag : null))))
+        const basicsReady = new Set((await Promise.all(basicsTopics.map(async (topic) => ((await hasPracticeQuestions(topic.microTag)) ? topic.microTag : null))))
             .filter((tag): tag is string => Boolean(tag)));
         const basicsPractice = basicsTopics.map((topic) => ({ ...topic, ready: basicsReady.has(topic.microTag) }));
 

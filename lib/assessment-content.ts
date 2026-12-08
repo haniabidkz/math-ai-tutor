@@ -77,6 +77,32 @@ export async function getPublishedQuestions(microTag: string): Promise<QuestionB
     return sortById(QUESTION_BANK.filter((question) => question.microTag === microTag && question.classLevel === concept.classLevel));
 }
 
+const practiceReady = new Map<string, { ready: boolean; at: number }>();
+const PRACTICE_READY_MS = 5 * 60_000;
+
+/**
+ * Whether a topic has practice questions besides its entry-test ones. The dashboard asks this
+ * for up to five topics on every load, so it is two counts, never a read of every question,
+ * and the answer is kept for five minutes. A failed check hides the card; it never breaks the page.
+ */
+export async function hasPracticeQuestions(microTag: string): Promise<boolean> {
+    const known = practiceReady.get(microTag);
+    if (known && Date.now() - known.at < PRACTICE_READY_MS) return known.ready;
+    try {
+        const ofTopic = adminDb.collection("questions").where("microTag", "==", microTag);
+        const [published, diagnostic] = await Promise.all([
+            ofTopic.where("status", "==", "published").count().get(),
+            ofTopic.where("purpose", "==", "diagnostic").count().get(),
+        ]);
+        const ready = published.data().count > diagnostic.data().count;
+        practiceReady.set(microTag, { ready, at: Date.now() });
+        return ready;
+    } catch (error) {
+        console.error("Practice readiness could not be checked", microTag, error);
+        return known?.ready ?? false;
+    }
+}
+
 const isUsableQuestion = (question: Partial<QuestionBankItem>) =>
     typeof question.question?.english === "string" && question.question.english.trim().length > 0
     && Array.isArray(question.options) && question.options.length === 4
