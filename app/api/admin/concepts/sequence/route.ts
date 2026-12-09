@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { clearContentCache } from "@/lib/assessment-content";
 import { FieldValue } from "firebase-admin/firestore";
 import { z } from "zod";
 import { writeAuditLog } from "@/lib/admin-audit";
@@ -73,6 +74,8 @@ export async function POST(request: NextRequest) {
                 }
                 await batch.commit();
             }
+            // Students on this server see the change at once; other servers within a minute.
+            clearContentCache();
             await writeAuditLog({
                 actorUid: admin.uid, actorEmail: admin.email, action: "curriculum.sequence", targetType: "class", targetId: String(classLevel),
                 summary: `Ordered Class ${classLevel} by ${CURRICULUM_NAME} with ${result.model}: ${changed.length} lesson(s) moved. ${result.notes}`.slice(0, 500),

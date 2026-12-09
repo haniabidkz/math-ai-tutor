@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { clearContentCache } from "@/lib/assessment-content";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
 import { writeAuditLog } from "@/lib/admin-audit";
@@ -41,6 +42,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
 
         await draftsCollection().doc(id).delete();
         const name = draft.target.microTopic?.title ?? draft.target.subTopic ?? draft.target.chapter.title;
+        // Students on this server see the change at once; other servers within a minute.
+        clearContentCache();
         await writeAuditLog({
             actorUid: admin.uid, actorEmail: admin.email, action: "aiStudio.draft.remove", targetType: "generationDraft", targetId: id,
             summary: `Removed the ${LEVEL_LABELS[draft.level].toLowerCase()} for ${name} (Class ${draft.target.classLevel}): deleted ${doomed.length} live question(s)`

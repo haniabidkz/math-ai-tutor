@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { clearContentCache } from "@/lib/assessment-content";
 import { NextRequest, NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
@@ -71,6 +72,13 @@ function questionError(error: unknown) {
 export async function GET(request: NextRequest) {
     try {
         await requireSuperAdmin(request);
+        // One question, so the admin screen can show a saved question without reading the whole bank again.
+        const id = request.nextUrl.searchParams.get("id");
+        if (id) {
+            const doc = id.includes("/") ? null : await adminDb.collection("questions").doc(id).get();
+            if (!doc?.exists) return NextResponse.json({ success: false, error: "Question not found" }, { status: 404 });
+            return NextResponse.json({ success: true, question: { id: doc.id, ...doc.data() } });
+        }
         // About 1 KB a question: 3000 stays under the 4.5 MB response limit, with the list flagged
         // as incomplete beyond that instead of quietly cut short.
         const snapshot = await adminDb.collection("questions").orderBy("microTag").limit(QUESTION_LIST_LIMIT).get();
@@ -114,6 +122,8 @@ export async function POST(request: NextRequest) {
             batch.set(adminDb.collection("questions").doc(id), data, { mergeFields: Object.keys(data) });
         }
         await batch.commit();
+        // Students on this server see the change at once; other servers within a minute.
+        clearContentCache();
         await writeAuditLog({ actorUid: admin.uid, actorEmail: admin.email, action: parsed.length > 1 ? "questions.import" : "question.create", targetType: "question", targetId: ids.join(","), summary: `Created ${parsed.length} question(s)` });
         return NextResponse.json({ success: true, ids }, { status: 201 });
     } catch (error: unknown) {
@@ -131,6 +141,8 @@ export async function PATCH(request: NextRequest) {
         await requireMatchingConceptClasses([parsed]);
         const data = { ...parsed, id: FieldValue.delete(), updatedBy: admin.uid, updatedAt: FieldValue.serverTimestamp() };
         await adminDb.collection("questions").doc(body.id).set(data, { mergeFields: Object.keys(data) });
+        // Students on this server see the change at once; other servers within a minute.
+        clearContentCache();
         await writeAuditLog({ actorUid: admin.uid, actorEmail: admin.email, action: "question.update", targetType: "question", targetId: body.id, summary: `Updated ${body.id}` });
         return NextResponse.json({ success: true });
     } catch (error: unknown) {
@@ -149,6 +161,8 @@ export async function DELETE(request: NextRequest) {
             return NextResponse.json({ success: false, error: DIAGNOSTIC_PROTECTED }, { status: 409 });
         }
         await ref.delete();
+        // Students on this server see the change at once; other servers within a minute.
+        clearContentCache();
         await writeAuditLog({ actorUid: admin.uid, actorEmail: admin.email, action: "question.delete", targetType: "question", targetId: id, summary: `Deleted ${id}` });
         return NextResponse.json({ success: true });
     } catch (error) {

@@ -7,7 +7,7 @@ import { toQuestionBankItem } from "@/lib/ai-studio/publish";
 import { asRewriteOriginal, liveRewriteContext, rewriteQuestion } from "@/lib/ai-studio/regenerate";
 import { allConcepts, clean, draftsCollection, liveQuestionTexts, studioErrorResponse, StudioError } from "@/lib/ai-studio/store";
 import { REWRITE_REASON_KEYS, REWRITE_REASONS, type DraftConcept, type GenerationDraft } from "@/lib/ai-studio/types";
-import { questionLevel } from "@/lib/assessment-content";
+import { clearContentCache, questionLevel } from "@/lib/assessment-content";
 import { requireSuperAdmin } from "@/lib/server-auth";
 import type { QuestionBankItem } from "@/types/curriculum";
 
@@ -120,6 +120,8 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
         });
 
         const why = REWRITE_REASONS[result.reason as keyof typeof REWRITE_REASONS]?.label ?? "flagged";
+        // Students on this server see the change at once; other servers within a minute.
+        clearContentCache();
         await writeAuditLog({
             actorUid: admin.uid, actorEmail: admin.email, action: "question.regenerate", targetType: "question", targetId: id,
             summary: `Replaced ${id} with an AI-regenerated, checked version (${why})`,

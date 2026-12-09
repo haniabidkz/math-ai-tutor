@@ -1,13 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
-import { listNotifications, markNotificationsRead } from "@/lib/notifications-server";
+import { countUnreadNotifications, listNotifications, markNotificationsRead } from "@/lib/notifications-server";
 import { authErrorResponse, requireUser } from "@/lib/server-auth";
 
 export const dynamic = "force-dynamic";
 
-/** The student's latest notifications and how many are unread. */
+/**
+ * The student's latest notifications and how many are unread. With `?count=1` only the unread
+ * number is read: the bell asks this while a page is open, and the list only when it is opened.
+ */
 export async function GET(request: NextRequest) {
     try {
         const user = await requireUser(request, ["student"]);
+        if (request.nextUrl.searchParams.get("count") === "1") {
+            return NextResponse.json({ success: true, unread: await countUnreadNotifications(user.uid) });
+        }
         const { items, unread } = await listNotifications(user.uid);
         return NextResponse.json({ success: true, items, unread });
     } catch (error) {

@@ -70,7 +70,10 @@ async function questionHistory(
     kind: "mastery" | "weekly",
     microTag: string,
 ) {
-    const snapshot = await adminDb.collection("students").doc(studentUid).collection("assessmentSessions").get();
+    // Only this lesson's earlier quizzes matter. Reading every quiz the student ever took cost
+    // one read each, and each holds its full questions.
+    const snapshot = await adminDb.collection("students").doc(studentUid).collection("assessmentSessions")
+        .where("kind", "==", kind).where("microTag", "==", microTag).select("kind", "microTag", "questions", "startedAt").get();
     return buildQuestionHistory(
         snapshot.docs.map((document) => document.data() as HistoricalQuestionSession),
         (session) => session.kind === kind && session.microTag === microTag,

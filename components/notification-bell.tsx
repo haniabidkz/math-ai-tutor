@@ -9,7 +9,12 @@ import type { StudentNotification } from "@/lib/notifications";
 import { cn } from "@/lib/utils";
 
 const ICONS = { content: BookOpen, leaderboard: Trophy, reward: Award };
-const REFRESH_MS = 90_000;
+/**
+ * The badge is refreshed every five minutes, and only while the page is on screen. It used to
+ * load the whole list every 90 seconds on every open page, even in a hidden tab, which was the
+ * largest single use of the database.
+ */
+const REFRESH_MS = 5 * 60_000;
 
 function timeAgo(millis: number): string {
     const minutes = Math.max(0, Math.round((Date.now() - millis) / 60_000));
@@ -28,6 +33,9 @@ export function NotificationBell({ className }: { className?: string }) {
     const [loaded, setLoaded] = useState(false);
     const panel = useRef<HTMLDivElement>(null);
 
+    const checkedAt = useRef(0);
+
+    /** The full list, read when the panel is opened. */
     const load = useCallback(async () => {
         const current = auth.currentUser;
         if (!current) return;
@@ -36,7 +44,6 @@ export function NotificationBell({ className }: { className?: string }) {
             const data = await response.json();
             if (response.ok) {
                 setItems(data.items ?? []);
-                setUnread(Number(data.unread ?? 0));
                 setLoaded(true);
             }
         } catch {
@@ -44,11 +51,31 @@ export function NotificationBell({ className }: { className?: string }) {
         }
     }, []);
 
+    /** Only the unread number, for the badge. */
+    const check = useCallback(async () => {
+        const current = auth.currentUser;
+        if (!current || document.visibilityState !== "visible") return;
+        checkedAt.current = Date.now();
+        try {
+            const response = await fetch("/api/notifications?count=1", { headers: { Authorization: `Bearer ${await current.getIdToken()}` } });
+            const data = await response.json();
+            if (response.ok) setUnread(Number(data.unread ?? 0));
+        } catch {
+            // The badge simply stays as it was.
+        }
+    }, []);
+
     useEffect(() => {
-        void load();
-        const timer = window.setInterval(() => void load(), REFRESH_MS);
-        return () => window.clearInterval(timer);
-    }, [load]);
+        void check();
+        const timer = window.setInterval(() => void check(), REFRESH_MS);
+        // Coming back to the tab after a while checks at once instead of waiting for the timer.
+        const onVisible = () => { if (document.visibilityState === "visible" && Date.now() - checkedAt.current >= REFRESH_MS) void check(); };
+        document.addEventListener("visibilitychange", onVisible);
+        return () => {
+            window.clearInterval(timer);
+            document.removeEventListener("visibilitychange", onVisible);
+        };
+    }, [check]);
 
     useEffect(() => {
         if (!open) return;
@@ -60,10 +87,13 @@ export function NotificationBell({ className }: { className?: string }) {
     async function toggle() {
         const next = !open;
         setOpen(next);
-        if (!next || unread === 0) return;
-        // Opening the panel reads everything; the badge clears at once and the server follows.
+        if (!next) return;
+        const hadUnread = unread > 0;
+        // Opening the panel loads the list and reads everything; the badge clears at once and
+        // the server follows. The new ones stay highlighted until the panel is opened again.
         setUnread(0);
-        setItems((current) => current.map((item) => ({ ...item, read: true })));
+        await load();
+        if (!hadUnread) return;
         const current = auth.currentUser;
         if (!current) return;
         try {

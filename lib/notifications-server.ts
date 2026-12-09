@@ -70,6 +70,12 @@ export async function listNotifications(uid: string, limit = LIST_LIMIT): Promis
 }
 
 /** Marks the given notifications read, or every unread one when no ids are given. */
+/** Only how many are unread: one count, for the bell's badge between openings. */
+export async function countUnreadNotifications(uid: string): Promise<number> {
+    const unread = await adminDb.collection("students").doc(uid).collection("notifications").where("read", "==", false).count().get();
+    return unread.data().count;
+}
+
 export async function markNotificationsRead(uid: string, ids?: string[]): Promise<number> {
     const collection = adminDb.collection("students").doc(uid).collection("notifications");
     const refs = ids?.length

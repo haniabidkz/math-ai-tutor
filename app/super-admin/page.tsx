@@ -57,6 +57,8 @@ interface SchoolOption { id: string; name: string; code: string }
 
 const api = adminApi;
 
+type AdminPart = "overview" | "questions" | "concepts" | "users" | "config";
+
 export default function SuperAdminPage() {
     const router = useRouter();
     const [ready, setReady] = useState(false);
@@ -79,6 +81,13 @@ export default function SuperAdminPage() {
     const [busy, setBusy] = useState(true);
     const [error, setError] = useState("");
     const [notice, setNotice] = useState("");
+    /**
+     * The question bank and the user list are the two large reads (every question, every account).
+     * They are loaded when their tab is first opened, not with the page, and only the part that
+     * changed is read again after a save.
+     */
+    const [have, setHave] = useState({ questions: false, users: false });
+    const [tab, setTab] = useState("overview");
 
     useEffect(() => onAuthStateChanged(auth, async (user) => {
         if (!user) return router.replace("/login");
@@ -91,7 +100,7 @@ export default function SuperAdminPage() {
         }
         setEmail(user.email ?? "");
         setReady(true);
-        await loadAll();
+        await load(["overview", "concepts", "config"]);
     }), [router]);
 
     function applyConfig(next: AssessmentConfig) {
@@ -99,26 +108,45 @@ export default function SuperAdminPage() {
         setConfigDraft(Object.fromEntries(EDITABLE_CONFIG_KEYS.map((key) => [key, String(next[key])])));
     }
 
-    async function loadAll() {
+    async function load(parts: AdminPart[]) {
         setBusy(true);
         setError("");
         try {
-            const [overviewData, questionData, conceptData, userData, configData] = await Promise.all([
-                api("/api/admin/overview"), api("/api/admin/questions"),
-                api("/api/admin/concepts"), api("/api/admin/users"), api("/api/admin/config"),
-            ]);
-            setOverview(overviewData);
-            setQuestions(questionData.questions);
-            setQuestionsTruncated(questionData.truncated === true);
-            setConcepts(conceptData.concepts);
-            setUsers(userData.users);
-            setSchoolOptions(userData.schools ?? []);
-            applyConfig(configData.config);
+            await Promise.all(parts.map(async (part) => {
+                if (part === "overview") setOverview(await api("/api/admin/overview"));
+                if (part === "concepts") setConcepts((await api("/api/admin/concepts")).concepts);
+                if (part === "config") applyConfig((await api("/api/admin/config")).config);
+                if (part === "questions") {
+                    const data = await api("/api/admin/questions");
+                    setQuestions(data.questions);
+                    setQuestionsTruncated(data.truncated === true);
+                    setHave((current) => ({ ...current, questions: true }));
+                }
+                if (part === "users") {
+                    const data = await api("/api/admin/users");
+                    setUsers(data.users);
+                    setSchoolOptions(data.schools ?? []);
+                    setHave((current) => ({ ...current, users: true }));
+                }
+            }));
         } catch (caught) {
             setError(caught instanceof Error ? caught.message : "Admin data could not be loaded");
         } finally {
             setBusy(false);
         }
+    }
+
+    /** Refresh: everything loaded so far, and the open tab's own list. */
+    const loadAll = () => load([
+        "overview", "concepts", "config",
+        ...(have.questions || tab === "questions" ? ["questions" as const] : []),
+        ...(have.users || tab === "users" ? ["users" as const] : []),
+    ]);
+
+    function openTab(value: string) {
+        setTab(value);
+        if (value === "questions" && !have.questions) void load(["questions"]);
+        if (value === "users" && !have.users) void load(["users"]);
     }
 
     function showNotice(message: string) {
@@ -134,9 +162,14 @@ export default function SuperAdminPage() {
 
     async function saveQuestion(payload: QuestionPayload, isUpdate: boolean) {
         try {
-            await api("/api/admin/questions", jsonInit(isUpdate ? "PATCH" : "POST", payload));
+            const result = await api("/api/admin/questions", jsonInit(isUpdate ? "PATCH" : "POST", payload));
             setEditingQuestion(null);
-            await loadAll();
+            // Only the saved question is read back, not the whole bank.
+            const id = isUpdate ? payload.id : (result.ids as string[] | undefined)?.[0];
+            const saved = id ? (await api(`/api/admin/questions?id=${encodeURIComponent(id)}`)).question as QuestionBankItem : null;
+            if (saved) setQuestions((current) => (current.some((item) => item.id === saved.id) ? current.map((item) => (item.id === saved.id ? saved : item)) : [...current, saved]));
+            else await load(["questions"]);
+            void load(["overview"]);
             showNotice(isUpdate ? "Question updated." : "Question saved.");
             return true;
         } catch (caught) {
@@ -160,7 +193,10 @@ export default function SuperAdminPage() {
                 setEditingQuestion(null);
                 setEditorKey((key) => key + 1);
             }
-            await loadAll();
+            // The deleted ones leave the list here; diagnostic test questions are never deleted.
+            const gone = new Set(ids);
+            setQuestions((current) => current.filter((item) => !gone.has(item.id) || item.purpose === "diagnostic"));
+            void load(["overview"]);
             showNotice(ids.length === 1 ? "Question deleted." : `${ids.length} questions deleted.`);
             return true;
         } catch (caught) {
@@ -175,7 +211,7 @@ export default function SuperAdminPage() {
             const items = Array.isArray(parsed) ? parsed : (parsed as { questions?: unknown[] }).questions;
             if (!Array.isArray(items)) throw new Error("JSON must contain a question array");
             await api("/api/admin/questions", jsonInit("POST", { questions: items }));
-            await loadAll();
+            await load(["questions", "overview"]);
             showNotice(`Imported ${items.length} questions.`);
         } catch (caught) { fail(caught, "Import failed"); }
     }
@@ -189,7 +225,7 @@ export default function SuperAdminPage() {
         try {
             await api("/api/admin/concepts", jsonInit("POST", payload));
             setEditingConcept(null);
-            await loadAll();
+            await load(["concepts", "overview"]);
             showNotice(payload.isNew ? `Concept ${payload.microTag} created.` : `Concept ${payload.microTag} updated.`);
             return true;
         } catch (caught) {
@@ -214,7 +250,7 @@ export default function SuperAdminPage() {
         try {
             const data = await api("/api/admin/users", jsonInit("PATCH", { uid, action, value }));
             if (action === "resetPassword" && data.password) setRevealed({ who: users.find((item) => item.uid === uid)?.displayName ?? uid, password: data.password });
-            await loadAll();
+            await load(["users", "overview"]);
             showNotice(action === "delete" ? "Account deleted." : "User updated.");
         }
         catch (caught) { fail(caught, "User update failed"); }
@@ -285,7 +321,7 @@ export default function SuperAdminPage() {
             <main className="mx-auto max-w-[1500px] p-4 md:p-6">
                 {error ? <Alert variant="destructive" className="mb-4"><AlertDescription>{error}</AlertDescription></Alert> : null}
                 {notice ? <Alert className="mb-4 border-emerald-300 bg-emerald-50"><AlertDescription>{notice}</AlertDescription></Alert> : null}
-                <Tabs defaultValue="overview">
+                <Tabs defaultValue="overview" onValueChange={openTab}>
                     <TabsList className="mb-4 h-auto w-full justify-start overflow-x-auto rounded-md bg-white p-1">
                         <TabsTrigger value="overview"><LayoutDashboard className="mr-2 h-4 w-4" />Overview</TabsTrigger>
                         <TabsTrigger value="questions"><BookOpen className="mr-2 h-4 w-4" />Questions</TabsTrigger>
@@ -307,7 +343,8 @@ export default function SuperAdminPage() {
                     </TabsContent>
 
                     <TabsContent value="ai-studio">
-                        <AiStudio concepts={concepts} config={config} onPublished={() => loadAll()} />
+                        {/* A published pool adds questions: the bank is read again when its tab is next opened. */}
+                        <AiStudio concepts={concepts} config={config} onPublished={() => { setHave((current) => ({ ...current, questions: false })); void load(["concepts", "overview"]); }} />
                     </TabsContent>
 
                     <TabsContent value="overview" className="space-y-5">
@@ -355,6 +392,7 @@ export default function SuperAdminPage() {
                             />
                         </section>
                         <section className="bg-white p-4">
+                            {!have.questions ? <p className="mb-3 text-sm text-muted-foreground">{busy ? "Loading the question bank..." : "The question bank is not loaded yet. Press Refresh."}</p> : null}
                             <QuestionList
                                 questions={questions}
                                 concepts={concepts}
@@ -389,7 +427,7 @@ export default function SuperAdminPage() {
                                 onClear={() => { setEditingConcept(null); setConceptEditorKey((key) => key + 1); }}
                             />
                         </section>
-                        <CurriculumSequence concepts={concepts} onApplied={loadAll} />
+                        <CurriculumSequence concepts={concepts} onApplied={() => load(["concepts"])} />
                         <section className="grid gap-2 md:grid-cols-2 lg:grid-cols-3">
                             {concepts.map((concept) => (
                                 <Card key={concept.microTag} className="rounded-md">
@@ -436,7 +474,7 @@ export default function SuperAdminPage() {
                                     <option value="school_admin">School admins</option>
                                     <option value="super_admin">Super admins</option>
                                 </select>
-                                <span className="text-xs text-muted-foreground">{visibleUsers.length} of {users.length}</span>
+                                <span className="text-xs text-muted-foreground">{have.users ? `${visibleUsers.length} of ${users.length}` : busy ? "Loading accounts..." : "Press Refresh to load accounts"}</span>
                             </div>
                             <div className="overflow-auto">
                                 <table className="w-full min-w-[1180px] text-left text-sm">

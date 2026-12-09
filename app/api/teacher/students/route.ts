@@ -60,12 +60,30 @@ export async function GET(request: NextRequest) {
         const plan = schoolPlanInfo(user.school);
         const students = docs.map((doc) => ({ uid: doc.id, data: doc.data() }));
 
+        // An individual teacher and the super admin see nearly every student, and most students
+        // have no progress or results yet. Asking each student's two lists one by one cost a read
+        // per empty list (over 300 a page). Both lists are read once for everyone instead and
+        // shared out; a school teacher, who sees a few students, still asks per student.
+        const everyone = !(user.role === "teacher" && user.schoolId) && students.length > 20;
+        type Docs = FirebaseFirestore.QueryDocumentSnapshot[];
+        const grouped = async (name: string): Promise<Map<string, Docs>> => {
+            const byStudent = new Map<string, Docs>();
+            for (const doc of (await adminDb.collectionGroup(name).get()).docs) {
+                const uid = doc.ref.parent.parent?.id;
+                if (uid) byStudent.set(uid, [...(byStudent.get(uid) ?? []), doc]);
+            }
+            return byStudent;
+        };
+        const [allProgress, allQuizzes] = everyone ? await Promise.all([grouped("topicProgress"), grouped("quizResults")]) : [null, null];
+
         const results: Array<Record<string, unknown>> = [];
         for (let start = 0; start < students.length; start += CONCURRENCY) {
             const slice = students.slice(start, start + CONCURRENCY);
             const loaded = await Promise.all(slice.map(async ({ uid, data }) => {
                 const ref = adminDb.collection("students").doc(uid);
-                const [progress, quizzes] = await Promise.all([ref.collection("topicProgress").get(), ref.collection("quizResults").get()]);
+                const [progress, quizzes] = allProgress && allQuizzes
+                    ? [{ docs: allProgress.get(uid) ?? [] }, { docs: allQuizzes.get(uid) ?? [] }]
+                    : await Promise.all([ref.collection("topicProgress").get(), ref.collection("quizResults").get()]);
                 const schoolId = typeof data.schoolId === "string" && data.schoolId ? data.schoolId : null;
                 const access = resolveStudentAccess({ membershipPaid: data.membership?.paid, schoolId, school: schoolId === user.schoolId ? plan : null, settings });
                 return {

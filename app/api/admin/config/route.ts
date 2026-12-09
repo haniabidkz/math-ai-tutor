@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { clearContentCache } from "@/lib/assessment-content";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
 import { effectiveConfig, validateConfigInput } from "@/lib/config-validation";
@@ -26,6 +27,8 @@ export async function PATCH(request: NextRequest) {
         if (!result.ok) return NextResponse.json({ success: false, error: result.error }, { status: 400 });
 
         await configRef().set({ ...result.config, updatedBy: admin.uid, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        // Students on this server see the change at once; other servers within a minute.
+        clearContentCache();
         await writeAuditLog({ actorUid: admin.uid, actorEmail: admin.email, action: "config.update", targetType: "assessmentConfig", targetId: "default", summary: "Updated assessment settings" });
 
         // Read back what was stored, so the screen shows exactly what persisted.

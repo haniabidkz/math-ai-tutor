@@ -6,7 +6,7 @@ import { writeAuditLog } from "@/lib/admin-audit";
 import { builtInCurriculumEnabled, getConcept } from "@/lib/curriculum";
 import { findSimilarChapter, normalizeTitle, topicsForClass } from "@/lib/concept-autofill";
 import { orderConcepts } from "@/lib/curriculum-order";
-import { getRuntimeConcepts } from "@/lib/assessment-content";
+import { clearContentCache, getRuntimeConcepts } from "@/lib/assessment-content";
 import { activityDateKey } from "@/lib/gamification";
 import { contentNotification } from "@/lib/notifications";
 import { notifyClass } from "@/lib/notifications-server";
@@ -71,6 +71,8 @@ export async function POST(request: NextRequest) {
             }
             await batch.commit();
         }
+        // Students on this server see the change at once; other servers within a minute.
+        clearContentCache();
         await writeAuditLog({ actorUid: admin.uid, actorEmail: admin.email, action: body.isNew === true ? "concept.create" : "concept.update", targetType: "microConcept", targetId: parsed.microTag, summary: `Saved ${parsed.title.english}` });
 
         // A lesson that just went live for a class with a board tells its students; never a foundation-only repair topic.

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { clearContentCache } from "@/lib/assessment-content";
 import { NextRequest, NextResponse } from "next/server";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "@/lib/firebase-admin";
@@ -150,6 +151,8 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
             await batch.commit();
         }
 
+        // Students on this server see the change at once; other servers within a minute.
+        clearContentCache();
         await writeAuditLog({
             actorUid: admin.uid, actorEmail: admin.email, action: "aiStudio.draft.approve", targetType: "generationDraft", targetId: id,
             summary: `Pushed ${result.ids.length} AI questions for ${result.name} (${result.level}-topic) to the live bank`

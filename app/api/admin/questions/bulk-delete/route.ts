@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { clearContentCache } from "@/lib/assessment-content";
 import { z } from "zod";
 import { adminDb } from "@/lib/firebase-admin";
 import { writeAuditLog } from "@/lib/admin-audit";
@@ -43,6 +44,8 @@ export async function POST(request: NextRequest) {
         }
         if (deletable.length) {
             const shown = deletable.slice(0, 20).join(",");
+            // Students on this server see the change at once; other servers within a minute.
+            clearContentCache();
             await writeAuditLog({
                 actorUid: admin.uid,
                 actorEmail: admin.email,

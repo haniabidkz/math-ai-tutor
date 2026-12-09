@@ -46,14 +46,46 @@ function sortById<T extends { id: string }>(items: T[]) {
     return [...items].sort((a, b) => a.id.localeCompare(b.id));
 }
 
+/**
+ * Lessons, their questions and the settings change a few times a day but were read from the
+ * database on every lesson, quiz and dashboard request: about 40 lessons and 40 questions each
+ * time, which used up the database's daily allowance. Each running server now keeps what it
+ * read for one minute. An admin's change therefore reaches students within a minute, or at
+ * once on the server that saved it (clearContentCache).
+ */
+const CONTENT_CACHE_MS = 60_000;
+interface Kept<T> { value: Promise<T>; at: number }
+let keptConfig: Kept<AssessmentConfig> | null = null;
+let keptConcepts: Kept<MicroConcept[]> | null = null;
+const keptQuestions = new Map<string, Kept<QuestionBankItem[]>>();
+const fresh = <T>(kept: Kept<T> | null | undefined): kept is Kept<T> => Boolean(kept) && Date.now() - kept!.at < CONTENT_CACHE_MS;
+
+/** Forgets the kept copies; called after an admin saves lessons, questions or settings. */
+export function clearContentCache(): void {
+    keptConfig = null;
+    keptConcepts = null;
+    keptQuestions.clear();
+    practiceReady.clear();
+}
+
 export async function getAssessmentConfig(): Promise<AssessmentConfig> {
-    const snapshot = await adminDb.collection("assessmentConfigs").doc("default").get();
-    return snapshot.exists
+    if (fresh(keptConfig)) return keptConfig.value;
+    const value = adminDb.collection("assessmentConfigs").doc("default").get().then((snapshot) => (snapshot.exists
         ? { ...DEFAULT_ASSESSMENT_CONFIG, ...(snapshot.data() as Partial<AssessmentConfig>) }
-        : DEFAULT_ASSESSMENT_CONFIG;
+        : DEFAULT_ASSESSMENT_CONFIG));
+    const kept = { value, at: Date.now() };
+    keptConfig = kept;
+    // A failed read is not kept, so the next request tries again.
+    value.catch(() => { if (keptConfig === kept) keptConfig = null; });
+    return value;
 }
 
 export async function getPublishedConcept(microTag: string): Promise<MicroConcept | undefined> {
+    // The published lessons were just read: the lesson is taken from them without another read.
+    if (fresh(keptConcepts)) {
+        const known = (await keptConcepts.value.catch(() => [] as MicroConcept[])).find((concept) => concept.microTag === microTag);
+        if (known) return known;
+    }
     const snapshot = await adminDb.collection("microConcepts").doc(microTag).get();
     // A stored topic decides for itself: archived means gone, even if the bundled curriculum has it.
     if (snapshot.exists) {
@@ -62,7 +94,7 @@ export async function getPublishedConcept(microTag: string): Promise<MicroConcep
     return builtInCurriculumEnabled() ? getConcept(microTag) : undefined;
 }
 
-export async function getPublishedQuestions(microTag: string): Promise<QuestionBankItem[]> {
+async function readPublishedQuestions(microTag: string): Promise<QuestionBankItem[]> {
     const concept = await getPublishedConcept(microTag);
     if (!concept) return [];
     const snapshot = await adminDb.collection("questions").where("microTag", "==", microTag).get();
@@ -75,6 +107,19 @@ export async function getPublishedQuestions(microTag: string): Promise<QuestionB
     // falls back to it, so a lesson whose questions were deleted stays empty until new ones exist.
     if (questions.length || !builtInQuestionsEnabled()) return newestFirst(questions);
     return sortById(QUESTION_BANK.filter((question) => question.microTag === microTag && question.classLevel === concept.classLevel));
+}
+
+export async function getPublishedQuestions(microTag: string): Promise<QuestionBankItem[]> {
+    const known = keptQuestions.get(microTag);
+    if (fresh(known)) return [...await known.value];
+    const value = readPublishedQuestions(microTag);
+    const kept = { value, at: Date.now() };
+    keptQuestions.set(microTag, kept);
+    // An empty pool is asked for again next time, so a newly approved pool shows up at once;
+    // a failed read is not kept either.
+    value.then((questions) => { if (!questions.length && keptQuestions.get(microTag) === kept) keptQuestions.delete(microTag); })
+        .catch(() => { if (keptQuestions.get(microTag) === kept) keptQuestions.delete(microTag); });
+    return [...await value];
 }
 
 const practiceReady = new Map<string, { ready: boolean; at: number }>();
@@ -148,8 +193,14 @@ export async function selectQuizQuestions(
     return selectQuizQuestionSet(questions, count, preferredDifficulty, excludedIds, previousAttemptIds);
 }
 
-export async function getRuntimeConcepts() {
-    const snapshot = await adminDb.collection("microConcepts").where("status", "==", "published").get();
-    if (snapshot.empty && builtInCurriculumEnabled()) return MICRO_CONCEPTS;
-    return snapshot.docs.map((doc) => ({ ...doc.data(), microTag: doc.id }) as MicroConcept);
+export async function getRuntimeConcepts(): Promise<MicroConcept[]> {
+    if (fresh(keptConcepts)) return [...await keptConcepts.value];
+    const value = adminDb.collection("microConcepts").where("status", "==", "published").get().then((snapshot) => (
+        snapshot.empty && builtInCurriculumEnabled()
+            ? MICRO_CONCEPTS
+            : snapshot.docs.map((doc) => ({ ...doc.data(), microTag: doc.id }) as MicroConcept)));
+    const kept = { value, at: Date.now() };
+    keptConcepts = kept;
+    value.catch(() => { if (keptConcepts === kept) keptConcepts = null; });
+    return [...await value];
 }
